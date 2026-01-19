@@ -1,0 +1,14 @@
+### Task ###
+Describe the manipulation action being performed in this frame of a t-shirt folding task.
+
+### Proprioception Data ###
+Left gripper: position=[{lx:.3f}, {ly:.3f}, {lz:.3f}]m, width={lw:.3f}m, state={ls}
+Right gripper: position=[{rx:.3f}, {ry:.3f}, {rz:.3f}]m, width={rw:.3f}m, state={rs}
+
+### Guidelines ###
+1. Describe which hand(s) are actively manipulating
+2. Identify the manipulation type (grasping, releasing, folding, flattening, adjusting)
+3. Note the specific region of the shirt being manipulated (sleeve, collar, hem, center)
+4. Be concise but specific (1-2 sentences)
+
+### Response ###

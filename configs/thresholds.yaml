@@ -1,0 +1,109 @@
+# Boundary Detection Thresholds Configuration
+#
+# These thresholds control how action boundaries are detected from proprioception data.
+# Tune these values based on validation results.
+
+# =============================================================================
+# GRIPPER STATE DETECTION
+# =============================================================================
+
+gripper:
+  # Thresholds for determining gripper open/closed state (in meters)
+  # Uses hysteresis to avoid flickering:
+  #   - Gripper is "open" when width > open_threshold
+  #   - Gripper is "closed" when width < close_threshold
+  #   - Between thresholds: maintain previous state
+  open_threshold: 0.04      # 4cm - definitively open
+  close_threshold: 0.02     # 2cm - definitively closed
+
+  # Minimum time between detected gripper changes (seconds)
+  # Prevents spurious detections from noise
+  change_cooldown: 0.3      # 300ms
+
+  # Per-hand thresholds (if hands have different characteristics)
+  # Set to null to use global thresholds
+  left_hand:
+    open_threshold: null
+    close_threshold: null
+  right_hand:
+    open_threshold: null
+    close_threshold: null
+
+# =============================================================================
+# MOTION CHANGEPOINT DETECTION
+# =============================================================================
+
+motion:
+  # Position-based motion detection
+  position:
+    # Minimum velocity to consider as "significant motion" (m/s)
+    velocity_threshold: 0.03    # 3cm/s
+
+    # Jerk (rate of change of acceleration) peak detection
+    jerk_peak_prominence: 0.5   # Prominence threshold for scipy.signal.find_peaks
+    jerk_peak_distance: 15      # Minimum frames between peaks (~0.5s at 30fps)
+
+  # Rotation-based motion detection
+  rotation:
+    # Minimum angular change to trigger boundary (degrees)
+    threshold_deg: 15.0
+
+    # Enable/disable rotation-based detection
+    enabled: true
+
+  # Smoothing for derivative computation
+  smoothing:
+    sigma: 3.0                  # Gaussian filter sigma for smoothing
+    window_size: null           # Alternative: moving average window (frames)
+
+# =============================================================================
+# SEGMENT DURATION CONSTRAINTS
+# =============================================================================
+
+duration:
+  # Minimum segment duration (seconds)
+  # Segments shorter than this will be merged with neighbors
+  min_segment: 0.5              # 500ms
+
+  # Maximum segment duration (seconds)
+  # Segments longer than this will be split
+  max_segment: 2.0              # 2s
+
+  # Strategy for merging short segments: 'forward', 'backward', 'nearest'
+  merge_strategy: nearest
+
+  # Strategy for splitting long segments: 'uniform', 'motion_based'
+  split_strategy: uniform
+
+# =============================================================================
+# BOUNDARY COMBINATION
+# =============================================================================
+
+combination:
+  # How to combine boundaries from different sources
+  # Options: 'union' (all boundaries), 'intersection' (only where multiple agree)
+  mode: union
+
+  # Minimum distance between final boundaries (frames)
+  min_boundary_distance: 10     # ~0.33s at 30fps
+
+  # Priority when boundaries are close (which source wins)
+  priority:
+    - gripper      # Gripper changes are most reliable
+    - motion       # Motion jerk second
+    - forced_split # Duration-based splits last
+
+# =============================================================================
+# VALIDATION THRESHOLDS
+# =============================================================================
+
+validation:
+  # Expected segments per episode (for sanity checking)
+  min_segments_per_episode: 3
+  max_segments_per_episode: 50
+
+  # Alert if segment duration distribution is unusual
+  duration_std_threshold: 0.8   # Flag if std > mean * threshold
+
+  # Alert if too many forced splits
+  max_forced_split_ratio: 0.3   # Flag if > 30% of boundaries are forced splits

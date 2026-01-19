@@ -1,0 +1,73 @@
+[project]
+name = "tshirt-fold-annotator"
+version = "0.1.0"
+description = "Automatic subtask annotation pipeline for t-shirt folding demonstrations"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "Texas Lab"}
+]
+
+dependencies = [
+    # Core ML
+    "torch>=2.2.0",
+    "transformers>=4.45.0",
+    "accelerate>=0.25.0",
+
+    # VLM utilities
+    "qwen-vl-utils[decord]==0.0.8",
+
+    # Data handling
+    "pyarrow>=14.0.0",
+    "pandas>=2.0.0",
+    "numpy>=1.24.0",
+    "scipy>=1.10.0",
+
+    # Video processing
+    "av>=12.0.0",
+    "decord>=0.6.0",
+    "opencv-python>=4.8.0",
+
+    # Utilities
+    "pyyaml>=6.0",
+    "tqdm>=4.65.0",
+    "rich>=13.0.0",
+    "typer>=0.9.0",
+    "huggingface-hub>=0.20.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "ipykernel>=6.0.0",
+    "jupyter>=1.0.0",
+    "ipywidgets>=8.0.0",
+    "matplotlib>=3.7.0",
+]
+
+[project.scripts]
+annotate = "annotator.cli:main"
+
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.black]
+line-length = 100
+target-version = ['py310', 'py311', 'py312']
+
+[tool.ruff]
+line-length = 100
+select = ["E", "F", "I", "N", "W", "UP"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

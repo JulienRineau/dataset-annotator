@@ -1,0 +1,29 @@
+### Task ###
+Classify the manipulation action in this t-shirt folding frame.
+
+### Categories ###
+- GRAB_LEFT_SLEEVE: Grasping the left sleeve of the shirt
+- GRAB_RIGHT_SLEEVE: Grasping the right sleeve of the shirt
+- GRAB_COLLAR: Grasping the collar/neckline area
+- GRAB_HEM: Grasping the bottom hem
+- GRAB_BODY: Grasping the main body of the shirt
+- FLATTEN: Smoothing or flattening the fabric
+- FOLD_HORIZONTAL: Folding the shirt horizontally (side to side)
+- FOLD_VERTICAL: Folding the shirt vertically (top to bottom)
+- FOLD_SLEEVE: Folding a sleeve inward
+- ADJUST: Minor adjustments to fabric position
+- RELEASE: Releasing a grip on the fabric
+- TRANSITION: Moving between actions (no manipulation)
+- BIMANUAL_FOLD: Both hands coordinating on a fold
+- OTHER: Action not in above categories
+
+### Proprioception Data ###
+Left gripper: position=[{lx:.3f}, {ly:.3f}, {lz:.3f}]m, width={lw:.3f}m, state={ls}
+Right gripper: position=[{rx:.3f}, {ry:.3f}, {rz:.3f}]m, width={rw:.3f}m, state={rs}
+
+### Response Format ###
+CATEGORY: <category_name>
+DESCRIPTION: <brief description of what's happening>
+CONFIDENCE: <high/medium/low>
+
+### Response ###

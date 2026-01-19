@@ -1,0 +1,63 @@
+# T-Shirt Folding Annotation Pipeline - Commands
+# ==============================================
+
+# 1. SETUP
+# --------
+
+# Activate environment
+conda activate lerobot_v4
+
+# Install missing dependencies
+pip install qwen-vl-utils[decord] typer
+
+# Install the pipeline (no-deps since lerobot_v4 has most already)
+cd /home/ubuntu/Texas/tshirt-fold-annotator
+pip install -e . --no-deps
+
+# Download model weights (~15GB for 7B model)
+python scripts/download_weights.py --model-size 7b
+
+
+# 2. TEST RUNS
+# ------------
+
+# Dry run on 10h dataset (boundary detection only, no VLM)
+python scripts/run_pipeline.py --config configs/test_10h.yaml --dry-run
+
+# Test with mock VLM (no GPU required)
+python scripts/run_pipeline.py --config configs/test_10h.yaml --mock-vlm
+
+# Test on small subset (first 10 episodes)
+python scripts/run_pipeline.py --config configs/test_10h.yaml --start-episode 0 --end-episode 10
+
+
+# 3. FULL RUNS
+# ------------
+
+# Single GPU run on 10h dataset
+python scripts/run_pipeline.py --config configs/test_10h.yaml
+
+# Multi-GPU run on 10h dataset (8x H100)
+torchrun --nproc_per_node=8 scripts/run_pipeline.py --config configs/test_10h.yaml
+
+# Full 100h dataset with 8 GPUs
+torchrun --nproc_per_node=8 scripts/run_pipeline.py --config configs/default.yaml
+
+
+# 4. VALIDATION & EXPORT
+# ----------------------
+
+# Validate annotation quality
+python scripts/validate_annotations.py --annotations outputs_10h/annotations/ --merge-checkpoints
+
+# Export to LeRobot format
+python scripts/export_lerobot.py \
+    --annotations outputs_10h/annotations/merged_annotations.parquet \
+    --dataset human_10h \
+    --output outputs_10h/annotated_dataset
+
+
+# 5. DATASET PATHS
+# ----------------
+# human_10h/              -> 546 episodes, ~1M frames, ~10h
+# human_folds_v30_256/    -> 5,454 episodes, ~10.8M frames, ~100h
