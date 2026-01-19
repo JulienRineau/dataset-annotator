@@ -11,7 +11,7 @@ conda activate lerobot_v4
 pip install qwen-vl-utils[decord] typer
 
 # Install the pipeline (no-deps since lerobot_v4 has most already)
-cd /home/ubuntu/Texas/tshirt-fold-annotator
+cd /home/ubuntu/Texas/dataset-annotator
 pip install -e . --no-deps
 
 # Download model weights (~15GB for 7B model)

@@ -1,5 +1,5 @@
 [project]
-name = "tshirt-fold-annotator"
+name = "dataset-annotator"
 version = "0.1.0"
 description = "Automatic subtask annotation pipeline for t-shirt folding demonstrations"
 readme = "README.md"
