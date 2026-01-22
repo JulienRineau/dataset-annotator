@@ -1,7 +1,7 @@
 # Default pipeline configuration for T-Shirt Folding Annotation
 
 dataset:
-  path: human_folds_v30_256  # Full 100h dataset (5,454 episodes)
+  path: human_10h  # 10h subset for testing (faster iteration)
   camera: cam_ego  # Primary camera for VLM inference
   fps: 30  # Dataset frame rate
 

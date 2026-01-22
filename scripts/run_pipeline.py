@@ -65,14 +65,25 @@ def get_distributed_info():
 
 def init_distributed():
     """Initialize distributed training if running with torchrun."""
+    import os
+
+    # Only attempt distributed init if RANK env var is set (torchrun sets this)
+    if "RANK" not in os.environ:
+        return False
+
     try:
         import torch.distributed as dist
 
         if not dist.is_initialized():
             dist.init_process_group(backend="nccl")
             return True
-    except Exception:
-        pass
+    except ImportError:
+        # torch.distributed not available
+        return False
+    except (RuntimeError, ValueError) as e:
+        # Distributed init failed
+        get_logger().debug(f"Distributed init failed: {e}")
+        return False
     return False
 
 
@@ -82,6 +93,7 @@ def run_pipeline(
     end_episode: int | None = None,
     use_mock_vlm: bool = False,
     dry_run: bool = False,
+    skip_video: bool = False,
 ):
     """
     Run the annotation pipeline.
@@ -92,6 +104,7 @@ def run_pipeline(
         end_episode: End episode index (optional, for distributed)
         use_mock_vlm: Use mock VLM for testing
         dry_run: Run without VLM inference (boundary detection only)
+        skip_video: Skip video frame reading (for fast dry-runs)
     """
     # Initialize distributed if running with torchrun
     init_distributed()
@@ -202,8 +215,12 @@ def run_pipeline(
                 segments = boundary_detector.detect(episode)
                 total_segments += len(segments)
 
-                # Sample frames
-                sampled_frames = frame_sampler.sample_episode(episode, segments)
+                # Sample frames (skip video reading if requested for fast dry-runs)
+                if skip_video:
+                    # Create minimal frame metadata without video decoding
+                    sampled_frames = frame_sampler.sample_episode_metadata_only(episode, segments)
+                else:
+                    sampled_frames = frame_sampler.sample_episode(episode, segments)
                 total_frames += len(sampled_frames)
 
                 # Run VLM inference (unless dry run)
@@ -249,10 +266,33 @@ def run_pipeline(
                 # Update progress
                 progress.update(task, advance=1)
 
+            except (FileNotFoundError, IOError) as e:
+                logger.error(f"Episode {episode_idx}: File access error - {e}")
+                continue
+            except (ValueError, KeyError) as e:
+                logger.error(f"Episode {episode_idx}: Data format error - {e}")
+                continue
+            except RuntimeError as e:
+                # Catch CUDA/PyTorch errors
+                error_str = str(e).lower()
+                if "cuda" in error_str or "out of memory" in error_str:
+                    logger.error(f"Episode {episode_idx}: GPU error - {e}")
+                    # Attempt recovery
+                    try:
+                        import gc
+                        import torch
+                        gc.collect()
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+                    except Exception:
+                        pass
+                    continue
+                raise  # Re-raise unexpected RuntimeErrors
             except Exception as e:
-                logger.error(f"Error processing episode {episode_idx}: {e}")
+                # Log unexpected errors but still continue
+                logger.error(f"Episode {episode_idx}: Unexpected error ({type(e).__name__}) - {e}")
                 import traceback
-                traceback.print_exc()
+                logger.debug(traceback.format_exc())
                 continue
 
     # Flush remaining annotations
@@ -340,6 +380,11 @@ Examples:
         help="Run without VLM inference (boundary detection only)",
     )
     parser.add_argument(
+        "--skip-video",
+        action="store_true",
+        help="Skip video frame reading (for fast dry-runs, implies --dry-run)",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         default=None,
@@ -359,13 +404,17 @@ Examples:
     if args.output:
         config.output.path = str(args.output)
 
+    # --skip-video implies --dry-run
+    dry_run = args.dry_run or args.skip_video
+
     # Run pipeline
     run_pipeline(
         config=config,
         start_episode=args.start_episode,
         end_episode=args.end_episode,
         use_mock_vlm=args.mock_vlm,
-        dry_run=args.dry_run,
+        dry_run=dry_run,
+        skip_video=args.skip_video,
     )
 
 

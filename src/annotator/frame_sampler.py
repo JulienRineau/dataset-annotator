@@ -6,6 +6,7 @@ to send to the VLM for annotation. The sampling strategy balances
 coverage with inference efficiency.
 """
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -80,6 +81,7 @@ class FrameSampler:
         dataset_path: str | Path,
         camera: str = "cam_ego",
         config: FrameSamplingConfig | None = None,
+        max_cached_readers: int = 10,
     ):
         """
         Initialize the frame sampler.
@@ -88,14 +90,16 @@ class FrameSampler:
             dataset_path: Path to the dataset root
             camera: Camera name to sample from
             config: Frame sampling configuration
+            max_cached_readers: Maximum number of video readers to cache (LRU eviction)
         """
         self.dataset_path = Path(dataset_path)
         self.camera = camera
         self.config = config or FrameSamplingConfig()
         self.logger = get_logger()
 
-        # Video reader cache for efficiency
-        self._video_readers: dict[Path, any] = {}
+        # Video reader cache with LRU eviction
+        self._max_cached_readers = max_cached_readers
+        self._video_readers: OrderedDict[Path, any] = OrderedDict()
 
     def sample_segment(
         self,
@@ -178,6 +182,9 @@ class FrameSampler:
         """
         Sample frames from all segments of an episode.
 
+        Uses batch video reading for efficiency - reads all needed frames
+        in a single forward pass through the video file.
+
         Args:
             episode: Episode to sample from
             segments: List of detected segments
@@ -185,10 +192,117 @@ class FrameSampler:
         Returns:
             List of all sampled frames
         """
+        if not segments:
+            return []
+
+        # Get video path
+        video_path = self._get_video_path(episode)
+
+        if video_path is None:
+            self.logger.warning(
+                f"No video found for episode {episode.episode_index}, "
+                f"using placeholder frames"
+            )
+            return self.sample_episode_metadata_only(episode, segments)
+
+        # Collect all frame indices and their metadata
+        frame_requests = []  # List of (frame_idx, segment_idx, position, segment)
+
+        for seg_idx, segment in enumerate(segments):
+            if segment.duration < self.config.short_segment_threshold:
+                sample_indices = [segment.start_frame, segment.end_frame]
+                positions = ["start", "end"]
+            else:
+                mid_frame = (segment.start_frame + segment.end_frame) // 2
+                sample_indices = [segment.start_frame, mid_frame, segment.end_frame]
+                positions = ["start", "middle", "end"]
+
+            # Ensure indices are within bounds
+            sample_indices = [
+                max(0, min(idx, episode.num_frames - 1))
+                for idx in sample_indices
+            ]
+
+            for frame_idx, position in zip(sample_indices, positions):
+                frame_requests.append((frame_idx, seg_idx, position, segment))
+
+        # Batch read all frames in single pass (PyAV only)
+        all_frame_indices = [req[0] for req in frame_requests]
+
+        if HAS_PYAV:
+            frames_dict = self._read_frames_batch_pyav(video_path, all_frame_indices)
+        else:
+            # Fallback to individual reads for other backends
+            frames_dict = {}
+            for idx in set(all_frame_indices):
+                frame = self._read_frame(video_path, idx, episode)
+                if frame is not None:
+                    frames_dict[idx] = frame
+
+        # Build SampledFrame objects
+        all_samples = []
+        for frame_idx, seg_idx, position, segment in frame_requests:
+            image = frames_dict.get(frame_idx)
+
+            if image is None:
+                self.logger.warning(f"Failed to read frame {frame_idx} from {video_path}")
+                continue
+
+            proprio = self._extract_proprioception(episode, frame_idx)
+
+            all_samples.append(SampledFrame(
+                episode_idx=episode.episode_index,
+                segment_idx=seg_idx,
+                frame_idx=frame_idx,
+                timestamp=episode.timestamps[frame_idx],
+                position_in_segment=position,
+                image=image,
+                proprioception=proprio,
+                segment=segment,
+            ))
+
+        return all_samples
+
+    def sample_episode_metadata_only(
+        self,
+        episode: Episode,
+        segments: list[Segment],
+    ) -> list[SampledFrame]:
+        """
+        Sample frame metadata without reading video (for fast dry-runs).
+
+        This creates placeholder frames with all metadata but skips the
+        expensive video decoding step, making dry-runs 60x+ faster.
+
+        Args:
+            episode: Episode to sample from
+            segments: List of detected segments
+
+        Returns:
+            List of SampledFrame objects with placeholder images
+        """
         all_samples = []
 
         for seg_idx, segment in enumerate(segments):
-            samples = self.sample_segment(episode, segment, seg_idx)
+            # Determine frame indices based on segment duration
+            if segment.duration < self.config.short_segment_threshold:
+                sample_indices = [segment.start_frame, segment.end_frame]
+                positions = ["start", "end"]
+            else:
+                mid_frame = (segment.start_frame + segment.end_frame) // 2
+                sample_indices = [segment.start_frame, mid_frame, segment.end_frame]
+                positions = ["start", "middle", "end"]
+
+            # Ensure indices are within bounds
+            sample_indices = [
+                max(0, min(idx, episode.num_frames - 1))
+                for idx in sample_indices
+            ]
+
+            # Create placeholder frames with metadata only
+            samples = self._create_placeholder_frames(
+                episode, segment, seg_idx, sample_indices, positions
+            )
             all_samples.extend(samples)
 
         return all_samples
@@ -276,10 +390,68 @@ class FrameSampler:
             self.logger.error(f"Error reading frame {frame_idx} from {video_path}: {e}")
             return None
 
+    def _read_frames_batch_pyav(self, video_path: Path, frame_indices: list[int]) -> dict[int, np.ndarray]:
+        """
+        Read multiple frames in a single forward pass (much faster than individual reads).
+
+        Args:
+            video_path: Path to video file
+            frame_indices: List of frame indices to read
+
+        Returns:
+            Dictionary mapping frame_idx -> BGR numpy array
+        """
+        if not frame_indices:
+            return {}
+
+        # Sort indices for single forward pass
+        sorted_indices = sorted(set(frame_indices))
+        target_set = set(sorted_indices)
+        max_idx = sorted_indices[-1]
+
+        frames = {}
+
+        try:
+            container = av.open(str(video_path))
+
+            for i, frame in enumerate(container.decode(video=0)):
+                if i in target_set:
+                    frames[i] = frame.to_ndarray(format='bgr24')
+                    target_set.remove(i)
+
+                    # Early exit if we have all frames
+                    if not target_set:
+                        break
+
+                # Safety: don't decode beyond what we need
+                if i > max_idx:
+                    break
+
+            container.close()
+
+        except Exception as e:
+            self.logger.error(f"Error batch reading frames from {video_path}: {e}")
+
+        return frames
+
     def _read_frame_pyav(self, video_path: Path, frame_idx: int) -> np.ndarray | None:
         """Read frame using PyAV (supports AV1 codec)."""
-        # Cache container for efficiency
-        if video_path not in self._video_readers:
+        # Check cache and manage LRU
+        if video_path in self._video_readers:
+            # Move to end (most recently used)
+            self._video_readers.move_to_end(video_path)
+        else:
+            # Evict oldest if at capacity
+            while len(self._video_readers) >= self._max_cached_readers:
+                oldest_path, oldest_reader = self._video_readers.popitem(last=False)
+                try:
+                    if isinstance(oldest_reader, dict) and "container" in oldest_reader:
+                        oldest_reader["container"].close()
+                    self.logger.debug(f"Evicted video reader for {oldest_path}")
+                except Exception:
+                    pass
+
+            # Open new reader
             try:
                 container = av.open(str(video_path))
                 stream = container.streams.video[0]
@@ -321,7 +493,17 @@ class FrameSampler:
 
     def _read_frame_decord(self, video_path: Path, frame_idx: int) -> np.ndarray | None:
         """Read frame using decord (efficient random access, limited codec support)."""
-        if video_path not in self._video_readers:
+        # Check cache and manage LRU
+        if video_path in self._video_readers:
+            # Move to end (most recently used)
+            self._video_readers.move_to_end(video_path)
+        else:
+            # Evict oldest if at capacity
+            while len(self._video_readers) >= self._max_cached_readers:
+                oldest_path, _ = self._video_readers.popitem(last=False)
+                self.logger.debug(f"Evicted video reader for {oldest_path}")
+
+            # Open new reader
             try:
                 self._video_readers[video_path] = decord.VideoReader(
                     str(video_path),

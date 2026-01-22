@@ -12,20 +12,26 @@ from .frame_sampler import SampledFrame
 
 
 # Default prompt templates
-ZERO_SHOT_PROMPT = """### Task ###
-Describe the manipulation action being performed in this frame of a t-shirt folding task.
+ZERO_SHOT_PROMPT = """Write a short action label for this t-shirt folding frame.
 
-### Proprioception Data ###
-Left gripper: position=[{lx:.3f}, {ly:.3f}, {lz:.3f}]m, width={lw:.3f}m, state={ls}
-Right gripper: position=[{rx:.3f}, {ry:.3f}, {rz:.3f}]m, width={rw:.3f}m, state={rs}
+Gripper states: Left={ls}, Right={rs}
 
-### Guidelines ###
-1. Describe which hand(s) are actively manipulating
-2. Identify the manipulation type (grasping, releasing, folding, flattening, adjusting)
-3. Note the specific region of the shirt being manipulated (sleeve, collar, hem, center)
-4. Be concise but specific (1-2 sentences)
+Rules:
+- Use 3-6 words maximum
+- Be affirmative (no "maybe", "likely", "or")
+- Start with action verb (grabbing, folding, flattening, releasing, holding, placing)
+- Include what is being manipulated (sleeve, collar, hem, body, t-shirt)
+- Mention which hand(s) only if relevant
 
-### Response ###"""
+Examples:
+- grabbing left sleeve
+- folding right side inward
+- flattening center
+- releasing t-shirt
+- holding collar with both hands
+- picking up t-shirt from table
+
+Label:"""
 
 
 GUIDED_PROMPT = """### Task ###
@@ -243,6 +249,43 @@ def parse_guided_response(response: str) -> dict:
     return parsed
 
 
+def clean_vlm_response(response: str) -> str:
+    """
+    Clean up common VLM artifacts and hallucinations.
+
+    Args:
+        response: Raw VLM response
+
+    Returns:
+        Cleaned response string
+    """
+    import re
+
+    # Remove known model artifacts (order matters - longer patterns first)
+    artifacts = [
+        "addCriterioning", "addcriterioning",
+        "addCriterion", "addcriterion",
+        "Criterioning", "criterioning",
+        "Criterion", "criterion",
+    ]
+    cleaned = response
+    for artifact in artifacts:
+        cleaned = cleaned.replace(artifact, "").strip()
+
+    # Remove leading "ing" left over from "addCriterioning" → ""
+    cleaned = re.sub(r'^ing\s+', '', cleaned)
+    cleaned = re.sub(r'^ing$', '', cleaned)
+
+    # Remove extra whitespace
+    cleaned = " ".join(cleaned.split())
+
+    # If cleaning removed everything, return a default
+    if not cleaned or len(cleaned) < 3:
+        return "unknown action"
+
+    return cleaned
+
+
 def parse_zero_shot_response(response: str) -> dict:
     """
     Parse a VLM response from zero-shot mode.
@@ -258,16 +301,19 @@ def parse_zero_shot_response(response: str) -> dict:
     """
     response = response.strip()
 
+    # Clean up VLM artifacts
+    cleaned_response = clean_vlm_response(response)
+
     # Attempt to extract structured elements from free-form text
     parsed = {
-        "description": response,
+        "description": cleaned_response,
         "hands_involved": [],
         "action_type": "unknown",
         "shirt_region": "unknown",
         "raw_response": response,
     }
 
-    response_lower = response.lower()
+    response_lower = cleaned_response.lower()
 
     # Detect hands involved
     if "left" in response_lower and ("hand" in response_lower or "gripper" in response_lower):
